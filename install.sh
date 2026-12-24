@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # install.sh -- put Mortimer on this machine.
 #   ./install.sh               into ~/.local  (no sudo)
+#   ./install.sh --release   build an optimised copy in build-release/, install that
 #   ./install.sh --system      into /usr/local (sudo)
 #   ./install.sh --prefix DIR  anywhere
 #   ./install.sh --build       build first
@@ -8,6 +9,16 @@
 # which is exactly what uninstall.sh takes away again.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
+
+# --release (see above) may go anywhere on the line: note it, drop it from the
+# options the rest of this script reads.
+RELEASE=0
+BUILD_TREE=build
+rel_args=()
+for a in "$@"; do
+    if [ "$a" = --release ]; then RELEASE=1; BUILD_TREE=build-release; else rel_args+=("$a"); fi
+done
+set -- ${rel_args[@]+"${rel_args[@]}"}
 APP=mortimer
 APP_ID=io.github.scott8420.Mortimer
 BINS=(mortimer mortimer-gen)
@@ -18,14 +29,20 @@ while [[ $# -gt 0 ]]; do
         --system) PREFIX=/usr/local ;;
         --prefix) PREFIX="${2:?--prefix needs a directory}"; shift ;;
         --build)  BUILD=1 ;;
-        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
         *) echo "install.sh: unknown option $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
 done
-if [[ $BUILD == 1 ]]; then ./build.sh; fi
+if [ "$RELEASE" = 1 ]; then
+    [ "${SKIP_DEPS:-0}" = 1 ] || ./build.sh --deps
+    cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release --target mortimer mortimer-gen -j"$(nproc)"
+else
+    if [[ $BUILD == 1 ]]; then ./build.sh; fi
+fi
 for b in "${BINS[@]}"; do
-    [[ -x "build/$b" ]] || { echo "build/$b is missing -- run ./build.sh (or ./install.sh --build)" >&2; exit 1; }
+    [[ -x "$BUILD_TREE/$b" ]] || { echo "$BUILD_TREE/$b is missing -- run ./build.sh (or ./install.sh --build)" >&2; exit 1; }
 done
 
 # sudo only when the prefix isn't ours to write.
@@ -45,7 +62,7 @@ tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 
 echo "Installing Mortimer into $PREFIX"
-for b in "${BINS[@]}"; do put "build/$b" "$PREFIX/bin/$b" 755; done
+for b in "${BINS[@]}"; do put "$BUILD_TREE/$b" "$PREFIX/bin/$b" 755; done
 sed "s#@BINDIR@#$PREFIX/bin#g" "data/$APP_ID.desktop.in" > "$tmp"
 put "$tmp" "$PREFIX/share/applications/$APP_ID.desktop" 644
 put "data/$APP_ID.svg" "$PREFIX/share/icons/hicolor/scalable/apps/$APP_ID.svg" 644
